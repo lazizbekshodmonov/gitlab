@@ -1,0 +1,52 @@
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:latest
+    container_name: gitlab
+    restart: always
+    hostname: ${GITLAB_HOSTNAME}
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url '${ENABLE_HTTPS:-false}' == 'true' ? 'https://${GITLAB_HOSTNAME}' : 'http://${GITLAB_HOSTNAME}'
+        gitlab_rails['gitlab_shell_ssh_port'] = ${GITLAB_SSH_PORT}
+        gitlab_rails['time_zone'] = '${GITLAB_TIMEZONE}'
+        nginx['listen_port'] = ${GITLAB_HTTP_PORT}
+        nginx['listen_https'] = ${ENABLE_HTTPS}
+        letsencrypt['enable'] = ${LETSENCRYPT_ENABLE}
+        letsencrypt['contact_emails'] = ['${LETSENCRYPT_CONTACT_EMAIL}']
+        letsencrypt['auto_renew'] = true
+        letsencrypt['auto_renew_hour'] = 3
+        letsencrypt['auto_renew_minute'] = 30
+    ports:
+      - "${GITLAB_HTTP_PORT}:80"
+      - "${GITLAB_HTTPS_PORT}:443"
+      - "${GITLAB_SSH_PORT}:22"
+    volumes:
+      - ./gitlab/config:/etc/gitlab
+      - ./gitlab/logs:/var/log/gitlab
+      - ./gitlab/data:/var/opt/gitlab
+
+  runner:
+    image: gitlab/gitlab-runner:latest
+    container_name: gitlab-runner
+    restart: always
+    depends_on:
+      - gitlab
+    environment:
+      - CI_SERVER_URL=${CI_SERVER_URL}
+      - REGISTRATION_TOKEN=${REGISTRATION_TOKEN}
+      - RUNNER_EXECUTOR=${RUNNER_EXECUTOR}
+      - DOCKER_IMAGE=${DOCKER_IMAGE}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./runner/config:/etc/gitlab-runner
+    command: >
+      bash -c "
+        gitlab-runner register --non-interactive
+          --url $CI_SERVER_URL
+          --registration-token $REGISTRATION_TOKEN
+          --executor $RUNNER_EXECUTOR
+          --description 'docker-runner'
+          --docker-image $DOCKER_IMAGE
+          --docker-volumes /var/run/docker.sock:/var/run/docker.sock;
+        gitlab-runner run --user=gitlab-runner --working-directory=/home/gitlab-runner
+      "
